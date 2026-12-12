@@ -1,0 +1,28 @@
+name: Darwin UDP port selection
+on:
+  push:
+    branches: [test/darwin-udp-bind-study]
+permissions:
+  contents: read
+jobs:
+  sockets:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build libjuice
+        run: |
+          cmake -B build -DWARNINGS_AS_ERRORS=1 -DENABLE_LOCAL_ADDRESS_TRANSLATION=1
+          cmake --build build --parallel 3
+          cc -Iinclude -Iinclude/juice -Isrc darwin-bind-study.c build/libjuice-static.a -o build/ports
+      - name: Check fixed port exclusion and 4000 dual-stack UDP binds
+        run: ./build/ports
+      - name: Test libjuice
+        run: |
+          ./build/tests > "$RUNNER_TEMP/juice.log" 2>&1 || {
+            grep -E '^Running | test failed$|^UDP wildcard bind' "$RUNNER_TEMP/juice.log" | tail -8
+            exit 1
+          }
+          grep -E '^Running ' "$RUNNER_TEMP/juice.log"
