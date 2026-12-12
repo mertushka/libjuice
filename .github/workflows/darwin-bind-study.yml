@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   sockets:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -26,3 +26,58 @@ jobs:
             exit 1
           }
           grep -E '^Running ' "$RUNNER_TEMP/juice.log"
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cmake -B build -DWARNINGS_AS_ERRORS=1
+      - run: cmake --build build --config Release --parallel 3
+      - shell: bash
+        run: |
+          exe=build/tests
+          if [ "$RUNNER_OS" = Windows ]; then exe=build/Release/tests.exe; fi
+          "$exe" > "$RUNNER_TEMP/juice.log" 2>&1 || {
+            grep -E '^Running | test failed' "$RUNNER_TEMP/juice.log" | tail -8
+            exit 1
+          }
+          grep -E '^Running ' "$RUNNER_TEMP/juice.log"
+  integration:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: webrtc-node/webrtc
+          ref: 834e44e6146ffeec0a33224082e849fd2a4aed16
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: paullouisageneau/libdatachannel
+          ref: bdd115e4f8f303591cb8d1932efed4375036a112
+          path: libdatachannel
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 21c533aeb508b30c9429d430355a823c02dc5385
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Isolate the UDP change on the original libjuice pin
+        run: |
+          test "$(git -C libdatachannel/deps/libjuice rev-parse HEAD)" = "9924b454794e00237192c799b7d07d9c7b00af2e"
+          cp candidate/src/udp.c libdatachannel/deps/libjuice/src/udp.c
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          node -v
+      - run: npm ci --engine-strict
+      - run: npm run build
+      - run: node test/ice-pressure.js
